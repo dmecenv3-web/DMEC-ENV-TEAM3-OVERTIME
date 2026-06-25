@@ -1,0 +1,6 @@
+{
+  "name": "팀 연장근로 기록부",
+  "description": "팀원들이 본인이 수행한 야근시간, 사업번호, 사업명, 업무내용을 간단히 입력하고, 관리자는 팀 전체의 야근 현황을 조회하고 CSV로 다운로드할 수 있는 내부용 웹앱",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}

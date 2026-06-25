@@ -1,0 +1,98 @@
+{
+  "entities": {
+    "OvertimeRecord": {
+      "title": "OvertimeRecord",
+      "description": "Represents an overtime record logged by a team member.",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "description": "Date of overtime (YYYY-MM-DD)"
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "Email of the user who logged"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Name of the user who logged"
+        },
+        "projectCode": {
+          "type": "string",
+          "description": "Project or task/order number"
+        },
+        "projectName": {
+          "type": "string",
+          "description": "Name of the project"
+        },
+        "overtimeHours": {
+          "type": "number",
+          "description": "Overtime duration in hours (> 0)"
+        },
+        "workDescription": {
+          "type": "string",
+          "description": "Work description / tasks performed"
+        },
+        "memo": {
+          "type": "string",
+          "description": "Optional memo or notes"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp for record creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp for record update"
+        }
+      },
+      "required": [
+        "date",
+        "userEmail",
+        "userName",
+        "projectCode",
+        "projectName",
+        "overtimeHours",
+        "workDescription",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "User": {
+      "title": "User",
+      "description": "Represents user details and permissions",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["employee", "admin"]
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "email",
+        "name",
+        "role",
+        "active"
+      ]
+    }
+  },
+  "firestore": {
+    "/overtimeRecords/{recordId}": {
+      "schema": "OvertimeRecord",
+      "description": "All overtime logs and records"
+    },
+    "/users/{email}": {
+      "schema": "User",
+      "description": "User profiles and roles"
+    }
+  }
+}

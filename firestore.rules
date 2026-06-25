@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net (Adhering to First Rule of Hardening)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper: Is the user logged in with a valid email?
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email != null;
+    }
+
+    // Helper: Prevent ID Poisoning by validating string format (allows alphanumeric, dash, underscore, @, and dot)
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-+@\\.]+$');
+    }
+
+    // Helper: Validates if current user's profile is registered and active
+    function isActive() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.token.email)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.active == true;
+    }
+
+    // Helper: Validates if the active user holds Admin privileges
+    function isAdmin() {
+      return isActive() &&
+        get(/databases/$(database)/documents/users/$(request.auth.token.email)).data.role == 'admin';
+    }
+
+    // Helper: Entity validation for UserProfile documents
+    function isValidUser(data) {
+      return data.email is string && data.email.size() <= 128 &&
+             data.name is string && data.name.size() <= 128 &&
+             data.role is string && (data.role == 'employee' || data.role == 'admin') &&
+             data.active is bool &&
+             (data.keys().hasAll(['createdAt']) ? (data.createdAt is string && data.createdAt.size() <= 64) : true) &&
+             (data.keys().hasAll(['updatedAt']) ? (data.updatedAt is string && data.updatedAt.size() <= 64) : true);
+    }
+
+    // Helper: Entity validation for OvertimeRecord documents
+    function isValidOvertimeRecord(data) {
+      return data.date is string && data.date.size() == 10 &&
+             data.userEmail is string && data.userEmail.size() <= 128 &&
+             data.userName is string && data.userName.size() <= 128 &&
+             data.projectCode is string && data.projectCode.size() <= 128 &&
+             data.projectName is string && data.projectName.size() <= 256 &&
+             (data.overtimeHours is int || (data.overtimeHours is number && data.overtimeHours % 1 == 0)) && data.overtimeHours >= 0 &&
+             data.workDescription is string && data.workDescription.size() <= 1500 &&
+             data.createdAt is string && data.createdAt.size() <= 64 &&
+             data.updatedAt is string && data.updatedAt.size() <= 64 &&
+             (data.actualOvertimeHours is int || (data.actualOvertimeHours is number && data.actualOvertimeHours % 1 == 0)) && data.actualOvertimeHours >= 0 &&
+             (data.keys().hasAll(['memo']) ? (data.memo is string && data.memo.size() <= 1000) : true);
+    }
+
+    // users collection rules (PII/Authorization Isolation)
+    match /users/{email} {
+      allow get: if isSignedIn() && isValidId(email) && (
+        request.auth.token.email.lower() == email.lower() || 
+        isAdmin()
+      );
+      
+      allow list: if isSignedIn() && (
+        isAdmin() || 
+        request.auth.token.email.lower() == email.lower()
+      );
+      
+      allow write: if isSignedIn() && isValidId(email) && isValidUser(request.resource.data) && (
+        isAdmin() || 
+        (request.auth.token.email.lower() == 'dmecenv3@gmail.com' && email.lower() == 'dmecenv3@gmail.com')
+      );
+    }
+
+    // overtimeRecords collection rules (Zero-Trust Guard)
+    match /overtimeRecords/{recordId} {
+      allow create: if isActive() && isValidId(recordId) && isValidOvertimeRecord(request.resource.data) && (
+        isAdmin() || 
+        request.resource.data.userEmail == request.auth.token.email.lower()
+      );
+      
+      allow get: if isActive() && isValidId(recordId) && (
+        isAdmin() || 
+        resource == null || 
+        resource.data.userEmail == request.auth.token.email.lower()
+      );
+
+      allow list: if isActive() && (
+        isAdmin() || 
+        resource.data.userEmail == request.auth.token.email.lower()
+      );
+      
+      allow update: if isActive() && isValidId(recordId) && isValidOvertimeRecord(request.resource.data) && (
+        isAdmin() || 
+        (
+          resource != null && 
+          resource.data.userEmail == request.auth.token.email.lower() && 
+          request.resource.data.userEmail == request.auth.token.email.lower() && 
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['date', 'projectCode', 'projectName', 'overtimeHours', 'actualOvertimeHours', 'workDescription', 'memo', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isActive() && isValidId(recordId) && (
+        isAdmin() || 
+        (resource != null && resource.data.userEmail == request.auth.token.email.lower())
+      );
+    }
+  }
+}
