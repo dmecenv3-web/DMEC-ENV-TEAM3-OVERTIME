@@ -2,6 +2,14 @@ import React, { useState, useEffect } from "react";
 import { UserProfile, OvertimeRecord } from "../types";
 import { getAllOvertimeRecords, getAllUsers, saveUserProfile } from "../lib/db";
 import { 
+  getPayrollPeriod, 
+  getCurrentPayrollYearMonth, 
+  getSelectablePayrollMonths, 
+  isDateInPayrollPeriod,
+  getPreviousPayrollMonth,
+  getNextPayrollMonth
+} from "../lib/periodUtils";
+import { 
   Users, 
   Calendar, 
   Briefcase, 
@@ -18,7 +26,9 @@ import {
   Edit,
   Save,
   CheckCircle,
-  AlertCircle
+  AlertCircle,
+  ChevronLeft,
+  ChevronRight
 } from "lucide-react";
 
 export default function AdminDashboard() {
@@ -28,6 +38,10 @@ export default function AdminDashboard() {
 
   // Tab State ("records": 연장근로 기록부, "users": 사용자 권한 관리)
   const [activeTab, setActiveTab] = useState<"records" | "users">("records");
+
+  // Payroll Period Selection State (Default: current payroll month, e.g. "2026-09" for 8/16~9/15)
+  const currentPayrollYM = getCurrentPayrollYearMonth();
+  const [selectedPayrollYM, setSelectedPayrollYM] = useState<string>(currentPayrollYM);
 
   // User Registration form states
   const [newUserEmail, setNewUserEmail] = useState("");
@@ -251,18 +265,19 @@ export default function AdminDashboard() {
     return true;
   });
 
-  // Calculations for Stats (Based on This Month "YYYY-MM" of current local time)
-  const currentYearMonthString = new Date().toISOString().substring(0, 7); // "2026-06"
+  // Calculations for Stats (Based on Selected Payroll Period: 전달 16일 ~ 이번달 15일)
+  const currentPeriod = getPayrollPeriod(selectedPayrollYM);
+  const selectableMonths = getSelectablePayrollMonths(currentPayrollYM, 6, 3);
   
-  // Entire monthly records list
-  const monthlyRecords = allRecords.filter(r => r.date.startsWith(currentYearMonthString));
+  // Entire records list for the selected payroll period
+  const periodRecords = allRecords.filter(r => isDateInPayrollPeriod(r.date, selectedPayrollYM));
   
   // Total Team Hours
-  const totalTeamHoursThisMonth = monthlyRecords.reduce((sum, r) => sum + (r.actualOvertimeHours !== undefined ? r.actualOvertimeHours : r.overtimeHours), 0);
+  const totalTeamHoursPeriod = periodRecords.reduce((sum, r) => sum + (r.actualOvertimeHours !== undefined ? r.actualOvertimeHours : r.overtimeHours), 0);
 
-  // Group by Employee (This month)
+  // Group by Employee (This payroll period)
   const employeeHoursMap: { [email: string]: { name: string; email: string; hours: number } } = {};
-  monthlyRecords.forEach(r => {
+  periodRecords.forEach(r => {
     if (!employeeHoursMap[r.userEmail]) {
       employeeHoursMap[r.userEmail] = {
         name: r.userName,
@@ -274,9 +289,9 @@ export default function AdminDashboard() {
   });
   const employeeHoursList = Object.values(employeeHoursMap).sort((a, b) => b.hours - a.hours);
 
-  // Group by Project (This month)
+  // Group by Project (This payroll period)
   const projectHoursMap: { [code: string]: { code: string; name: string; hours: number } } = {};
-  monthlyRecords.forEach(r => {
+  periodRecords.forEach(r => {
     if (!projectHoursMap[r.projectCode]) {
       projectHoursMap[r.projectCode] = {
         code: r.projectCode,
@@ -287,6 +302,12 @@ export default function AdminDashboard() {
     projectHoursMap[r.projectCode].hours += (r.actualOvertimeHours !== undefined ? r.actualOvertimeHours : r.overtimeHours);
   });
   const projectHoursList = Object.values(projectHoursMap).sort((a, b) => b.hours - a.hours);
+
+  // Set filter date range to current selected payroll period
+  const applyPayrollPeriodToFilter = () => {
+    setStartDate(currentPeriod.startDate);
+    setEndDate(currentPeriod.endDate);
+  };
 
   // Reset all filters
   const handleResetFilters = () => {
@@ -350,7 +371,7 @@ export default function AdminDashboard() {
   };
 
   return (
-    <div className="space-y-8" id="admin_dashboard">
+    <div className="space-y-6" id="admin_dashboard">
       
       {/* Dynamic Navigation Tabs */}
       <div className="flex border-b border-slate-200">
@@ -390,26 +411,96 @@ export default function AdminDashboard() {
 
       {activeTab === "records" ? (
         <>
+          {/* Payroll Period Selection Control Bar for Admin */}
+          <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+            <div className="flex items-center space-x-3">
+              <div className="bg-blue-50 text-blue-600 p-2.5 rounded-lg border border-blue-100 shrink-0">
+                <Calendar className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex items-center space-x-2 flex-wrap">
+                  <span className="text-sm font-bold text-slate-900">{currentPeriod.displayTitle} 현황</span>
+                  <span className="text-xs px-2 py-0.5 rounded-full font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                    {currentPeriod.periodRangeText}
+                  </span>
+                  {selectedPayrollYM === currentPayrollYM && (
+                    <span className="text-3xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                      현재 정산월
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  회사 급여 정산 기간: <strong className="text-slate-700 font-medium">전달 16일 ~ 이번달 15일</strong> 기준 팀 실시간 집계
+                </p>
+              </div>
+            </div>
+
+            {/* Period Navigation & Selector */}
+            <div className="flex items-center space-x-2 w-full md:w-auto justify-between md:justify-end">
+              <button
+                onClick={() => setSelectedPayrollYM(getPreviousPayrollMonth(selectedPayrollYM))}
+                className="p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                title="이전 정산월"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </button>
+
+              <select
+                value={selectedPayrollYM}
+                onChange={(e) => setSelectedPayrollYM(e.target.value)}
+                className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                style={{ minHeight: "38px" }}
+              >
+                {selectableMonths.map((p) => (
+                  <option key={p.yearMonth} value={p.yearMonth}>
+                    {p.yearMonth} ({p.shortRangeText}) - {p.month}월 급여분 {p.yearMonth === currentPayrollYM ? "★현재" : ""}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                onClick={() => setSelectedPayrollYM(getNextPayrollMonth(selectedPayrollYM))}
+                className="p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+                title="다음 정산월"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+
+              {selectedPayrollYM !== currentPayrollYM && (
+                <button
+                  onClick={() => setSelectedPayrollYM(currentPayrollYM)}
+                  className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  이번 정산월로
+                </button>
+              )}
+            </div>
+          </section>
+
           {/* 3-Bento Grid Stats for Admin */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Total team sum */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between min-h-[150px]">
-              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">이번 달 팀 전체 야근 합계</p>
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+                {currentPeriod.month}월 급여분 팀 전체 야근 합계
+              </p>
               <div className="flex items-end gap-1.5">
-                <span className="text-3xl font-bold text-blue-600">{Math.round(totalTeamHoursThisMonth).toLocaleString()}</span>
+                <span className="text-3xl font-bold text-blue-600">{Math.round(totalTeamHoursPeriod).toLocaleString()}</span>
                 <span className="text-sm font-medium text-slate-500 mb-1">시간</span>
               </div>
-              <div className="mt-2 text-xs text-slate-400 font-medium font-mono">총 {monthlyRecords.length}개 연장근로 전표 현황 ({currentYearMonthString})</div>
+              <div className="mt-2 text-xs text-slate-500 font-medium font-mono">
+                총 {periodRecords.length}개 전표 ({currentPeriod.shortRangeText})
+              </div>
             </div>
 
             {/* Team Overtime Ranking List */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between min-h-[150px] overflow-y-auto">
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex justify-between items-center">
-                <span>인원별 누적 야근 ({currentYearMonthString})</span>
+                <span>인원별 누적 야근 ({currentPeriod.shortRangeText})</span>
                 <span className="text-[10px] text-slate-400 font-normal">누적순</span>
               </p>
               {employeeHoursList.length === 0 ? (
-                <p className="text-xs text-slate-400 py-2 text-center my-auto">집계된 팀원 야근 기여가 없습니다.</p>
+                <p className="text-xs text-slate-400 py-2 text-center my-auto">선택 기간 내 집계된 팀원 야근 기여가 없습니다.</p>
               ) : (
                 <div className="space-y-1.5 mt-auto">
                   {employeeHoursList.slice(0, 3).map((e) => (
@@ -428,11 +519,11 @@ export default function AdminDashboard() {
             {/* Project Overtime Rank */}
             <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between min-h-[150px] overflow-y-auto">
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex justify-between items-center">
-                <span>사업별 누적 야근 ({currentYearMonthString})</span>
+                <span>사업별 누적 야근 ({currentPeriod.shortRangeText})</span>
                 <span className="text-[10px] text-slate-400 font-normal">비중순</span>
               </p>
               {projectHoursList.length === 0 ? (
-                <p className="text-xs text-slate-400 py-2 text-center my-auto">운영된 사업별 야근 기록 이력이 없습니다.</p>
+                <p className="text-xs text-slate-400 py-2 text-center my-auto">선택 기간 내 운영된 사업별 야근 기록이 없습니다.</p>
               ) : (
                 <div className="space-y-1.5 mt-auto">
                   {projectHoursList.slice(0, 3).map((p) => (
@@ -453,11 +544,17 @@ export default function AdminDashboard() {
 
           {/* Main Filter Panel & CSV Exports Panel */}
           <section className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm space-y-4">
-            <div className="border-b border-slate-150 pb-3">
+            <div className="border-b border-slate-150 pb-3 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
               <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2.5">
                 <span className="w-1.5 h-4.5 bg-blue-600 rounded-full inline-block"></span>
                 <span className="font-semibold tracking-tight">상세 조건별 필터링</span>
               </h3>
+              <button
+                onClick={applyPayrollPeriodToFilter}
+                className="px-2.5 py-1 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-md transition-colors cursor-pointer"
+              >
+                📅 {currentPeriod.month}월 급여기간 ({currentPeriod.shortRangeText}) 필터 자동적용
+              </button>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

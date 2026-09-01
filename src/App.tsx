@@ -13,6 +13,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [dbError, setDbError] = useState<string | null>(null);
   const [connectionError, setConnectionError] = useState<{ errorType: "offline" | "other"; message?: string } | null>(null);
   const [checkingConnection, setCheckingConnection] = useState(true);
 
@@ -53,6 +54,7 @@ export default function App() {
     }
 
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      setDbError(null);
       try {
         if (currentUser && currentUser.email) {
           setUser(currentUser);
@@ -67,8 +69,14 @@ export default function App() {
           setUser(null);
           setProfile(null);
         }
-      } catch (err) {
+      } catch (err: any) {
         console.error("Failed to parse user profile on auth change:", err);
+        const errMsg = err?.message || String(err);
+        if (errMsg.includes("permission-denied") || errMsg.includes("Missing or insufficient permissions")) {
+          setDbError("Firebase Firestore 보안 규칙(Rules) 권한이 만료되었거나 차단되었습니다. Firebase 콘솔의 Firestore 규칙 설정을 확인해 주세요.");
+        } else {
+          setDbError("사용자 정보를 불러오는 중 데이터베이스 오류가 발생했습니다: " + errMsg);
+        }
       } finally {
         setLoading(false);
       }
@@ -220,6 +228,37 @@ export default function App() {
         <footer className="py-4 text-center text-3xs text-slate-400 border-t border-slate-150 bg-white">
           <p>© 2026 팀 연장근로 기록부. All Rights Reserved. (Internal Personnel Systems)</p>
         </footer>
+      </div>
+    );
+  }
+
+  // Database error screen fallback
+  if (dbError) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4" id="database_error_view">
+        <div className="max-w-md w-full bg-white p-8 rounded-2xl border border-amber-200 text-center space-y-4 shadow-xl">
+          <div className="mx-auto h-12 w-12 bg-amber-50 text-amber-600 rounded-full flex items-center justify-center">
+            <AlertTriangle className="h-6 w-6" />
+          </div>
+          <h2 className="text-xl font-extrabold text-slate-900">데이터베이스 권한 오류</h2>
+          <p className="text-sm text-slate-600 leading-relaxed">
+            {dbError}
+          </p>
+          <div className="pt-2 space-y-2">
+            <button 
+              onClick={() => window.location.reload()}
+              className="w-full py-2.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg transition-all cursor-pointer shadow"
+            >
+              새로고침하여 다시 시도
+            </button>
+            <button 
+              onClick={() => auth.signOut()}
+              className="w-full py-2.5 text-xs font-semibold text-slate-700 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg transition-all cursor-pointer"
+            >
+              로그아웃
+            </button>
+          </div>
+        </div>
       </div>
     );
   }

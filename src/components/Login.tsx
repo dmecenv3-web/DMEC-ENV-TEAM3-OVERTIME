@@ -1,26 +1,44 @@
 import { useState } from "react";
-import { signInWithPopup } from "firebase/auth";
+import { signInWithPopup, signInWithRedirect } from "firebase/auth";
 import { auth, googleProvider } from "../lib/firebase";
-import { Clock, ShieldCheck, Mail, AlertTriangle } from "lucide-react";
+import { Clock, ShieldCheck, Mail, AlertTriangle, ArrowRightLeft, Sparkles, AlertCircle } from "lucide-react";
 
 export default function Login() {
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState<"popup" | "redirect" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const handleGoogleLogin = async () => {
-    setLoading(true);
+  const handleGoogleLoginPopup = async () => {
+    setLoading("popup");
     setError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err: any) {
       console.error("Login popup failed:", err);
       if (err.code === "auth/popup-blocked") {
-        setError("팝업이 차단되었습니다. 브라우저 주소창 인근의 팝업 차단 설정을 해제해 주세요.");
+        setError("팝업이 차단되었습니다. 브라우저 주소창 인근의 팝업 차단 설정을 해제해 주시거나, 아래의 '리다이렉트 로그인' 방식을 이용해 주세요.");
+      } else if (err.code === "auth/unauthorized-domain") {
+        setError("승인되지 않은 도메인입니다. Firebase 콘솔의 승인된 도메인에 현재 접속 주소가 추가되어 있는지 확인해 주세요.");
       } else {
         setError("구글 로그인에 실패했습니다. 다시 시도해 주세요. (" + (err.message || err.code) + ")");
       }
     } finally {
-      setLoading(false);
+      setLoading(null);
+    }
+  };
+
+  const handleGoogleLoginRedirect = async () => {
+    setLoading("redirect");
+    setError(null);
+    try {
+      await signInWithRedirect(auth, googleProvider);
+    } catch (err: any) {
+      console.error("Login redirect failed:", err);
+      if (err.code === "auth/unauthorized-domain") {
+        setError("승인되지 않은 도메인입니다. Firebase 콘솔의 승인된 도메인에 현재 접속 주소가 추가되어 있는지 확인해 주세요.");
+      } else {
+        setError("리다이렉트 로그인 초기화에 실패했습니다: (" + (err.message || err.code) + ")");
+      }
+      setLoading(null);
     }
   };
 
@@ -40,26 +58,57 @@ export default function Login() {
         <div className="px-8 py-8 space-y-6">
           <div className="text-center space-y-2">
             <p className="text-slate-600 font-medium text-sm leading-relaxed">
-              사무 효율성 및 투명하고 적극적인 기여 측정을 위한 연장근로(야근) 자치 기록용 포털입니다. Google 계정으로 로그인해 주십시오.
+              사무 효율성 및 투명하고 적극적인 기여 측정을 위한 연장근로(야근) 자치 기록용 포털입니다. 편하신 방식을 선택하여 Google 계정으로 로그인해 주십시오.
             </p>
           </div>
 
-          {/* Social Sign In Button */}
-          <div>
-            <button
-              onClick={handleGoogleLogin}
-              disabled={loading}
-              className="w-full flex items-center justify-center space-x-3 px-4 py-3 border border-slate-300 rounded-xl shadow-sm text-base font-medium text-slate-700 bg-white hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-              style={{ minHeight: "44px" }}
-              id="google-signin-btn"
-            >
-              <svg className="h-5 w-5" viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg">
-                <g transform="matrix(1, 0, 0, 1, 0, 0)">
-                  <path d="M21.35,11.1H12v2.7h5.38C16.88,16.5,14.73,18,12,18a6,6,0,1,1,0-12,5.88,5.88,0,0,1,3.88,1.44l2.16-2.13A8.91,8.91,0,0,0,12,3a9,9,0,1,0,9,9A8.93,8.93,0,0,0,21.35,11.1Z" fill="#4285F4" />
-                </g>
-              </svg>
-              <span>{loading ? "로그인 진행 중..." : "Google 계정으로 로그인"}</span>
-            </button>
+          {/* Social Sign In Buttons */}
+          <div className="space-y-3.5">
+            {/* Method 1: Popup (Default) */}
+            <div>
+              <button
+                onClick={handleGoogleLoginPopup}
+                disabled={loading !== null}
+                className="w-full flex items-center justify-center space-x-3 px-4 py-3 border border-slate-300 rounded-xl shadow-sm text-base font-medium text-slate-700 bg-white hover:bg-slate-50 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ minHeight: "44px" }}
+                id="google-signin-btn-popup"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 24 24" width="24" height="24" xmlns="http://www.w3.org/2000/svg">
+                  <g transform="matrix(1, 0, 0, 1, 0, 0)">
+                    <path d="M21.35,11.1H12v2.7h5.38C16.88,16.5,14.73,18,12,18a6,6,0,1,1,0-12,5.88,5.88,0,0,1,3.88,1.44l2.16-2.13A8.91,8.91,0,0,0,12,3a9,9,0,1,0,9,9A8.93,8.93,0,0,0,21.35,11.1Z" fill="#4285F4" />
+                  </g>
+                </svg>
+                <span>{loading === "popup" ? "팝업 로그인 진행 중..." : "Google 로그인 (기본 팝업 방식)"}</span>
+              </button>
+            </div>
+
+            {/* Method 2: Redirect (Robust Fallback) */}
+            <div>
+              <button
+                onClick={handleGoogleLoginRedirect}
+                disabled={loading !== null}
+                className="w-full flex items-center justify-center space-x-3 px-4 py-3 border border-blue-200 rounded-xl shadow-sm text-base font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                style={{ minHeight: "44px" }}
+                id="google-signin-btn-redirect"
+              >
+                <ArrowRightLeft className="h-5 w-5 text-blue-600" />
+                <span>{loading === "redirect" ? "리다이렉트 페이지로 이동 중..." : "Google 로그인 (안전한 리다이렉트)"}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Help Tip */}
+          <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200 text-slate-600 text-xs leading-normal space-y-1">
+            <div className="flex items-center gap-1 font-bold text-slate-700 mb-0.5">
+              <AlertCircle className="h-3.5 w-3.5 text-blue-500" />
+              <span>로그인 방식 가이드</span>
+            </div>
+            <p>
+              • <strong className="text-slate-800">기본 팝업 방식</strong>: 데스크톱 크롬 등 일반 PC 환경에 적합합니다.
+            </p>
+            <p>
+              • <strong className="text-slate-800">안전한 리다이렉트 방식</strong>: 모바일 기기(아이폰/안드로이드), 사파리(Safari), 시크릿 탭, 혹은 팝업이 차단되는 보안 환경에서 100% 정상 작동하는 권장 방식입니다.
+            </p>
           </div>
 
           {/* Error Message */}

@@ -8,8 +8,7 @@ import {
   deleteDoc, 
   getDocs, 
   query, 
-  where, 
-  orderBy 
+  where 
 } from "firebase/firestore";
 import { db } from "./firebase";
 import { OvertimeRecord, UserProfile } from "../types";
@@ -48,23 +47,27 @@ export async function createOrUpdateUser(email: string, name: string): Promise<U
   try {
     const lowerEmail = email.toLowerCase();
     const existing = await getUserProfile(lowerEmail);
-    if (existing) {
+
+    // Root admin (dmecenv3@gmail.com) is guaranteed to be active & admin
+    if (lowerEmail === "dmecenv3@gmail.com") {
+      if (!existing || !existing.active || existing.role !== "admin") {
+        const nowString = new Date().toISOString();
+        const adminProfile: UserProfile = {
+          email: lowerEmail,
+          name: name || existing?.name || "관리자",
+          role: "admin",
+          active: true,
+          createdAt: existing?.createdAt || nowString,
+          updatedAt: nowString
+        };
+        await saveUserProfile(adminProfile);
+        return adminProfile;
+      }
       return existing;
     }
-    
-    // Auto-bootstrap ONLY for specific test-admin 'dmecenv3@gmail.com' for initial setup
-    if (lowerEmail === "dmecenv3@gmail.com") {
-      const nowString = new Date().toISOString();
-      const newProfile: UserProfile = {
-        email: lowerEmail,
-        name,
-        role: "admin",
-        active: true,
-        createdAt: nowString,
-        updatedAt: nowString
-      };
-      await saveUserProfile(newProfile);
-      return newProfile;
+
+    if (existing) {
+      return existing;
     }
     
     // Otherwise, do not automatically create users, they must be pre-registered by admin.
@@ -85,9 +88,7 @@ export async function checkDuplicateRecord(
   try {
     const q = query(
       collection(db, "overtimeRecords"),
-      where("userEmail", "==", userEmail.toLowerCase()),
-      where("date", "==", date),
-      where("projectCode", "==", projectCode)
+      where("userEmail", "==", userEmail.toLowerCase())
     );
     const snap = await getDocs(q);
     
@@ -95,15 +96,15 @@ export async function checkDuplicateRecord(
       return false;
     }
     
-    if (excludeId) {
-      // If updating, check if any duplicate is NOT the current record being edited
-      return snap.docs.some(doc => doc.id !== excludeId);
-    }
-    
-    return true;
+    return snap.docs.some(doc => {
+      if (excludeId && doc.id === excludeId) {
+        return false;
+      }
+      const data = doc.data();
+      return data.date === date && data.projectCode === projectCode;
+    });
   } catch (error) {
     console.error("Error checking duplicate record:", error);
-    // Be safe, or let firestore security rules pass
     return false;
   }
 }
@@ -163,66 +164,47 @@ export async function deleteOvertimeRecord(id: string): Promise<void> {
   }
 }
 
-// Get overtime records for employee
+// Get overtime records for employee (sorted by date descending in-memory to eliminate composite index requirement)
 export async function getOvertimeRecordsForUser(email: string): Promise<OvertimeRecord[]> {
   try {
     const q = query(
       collection(db, "overtimeRecords"),
-      where("userEmail", "==", email.toLowerCase()),
-      orderBy("date", "desc")
+      where("userEmail", "==", email.toLowerCase())
     );
     const snap = await getDocs(q);
-    return snap.docs.map(doc => ({
+    const records = snap.docs.map(doc => ({
       id: doc.id,
       ...doc.data()
     })) as OvertimeRecord[];
+    
+    return records.sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (b.createdAt || "").localeCompare(a.createdAt || "");
+    });
   } catch (error) {
     console.error("Error fetching user records:", error);
-    // If orderBy complains about missing index, fetch and sort in memory
-    try {
-      const fallbackQuery = query(
-        collection(db, "overtimeRecords"),
-        where("userEmail", "==", email.toLowerCase())
-      );
-      const fallbackSnap = await getDocs(fallbackQuery);
-      const records = fallbackSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as OvertimeRecord[];
-      return records.sort((a, b) => b.date.localeCompare(a.date));
-    } catch (fallbackError) {
-      console.error("Fallback fetching user records failed:", fallbackError);
-      throw error;
-    }
+    throw error;
   }
 }
 
-// Get all overtime records (for Admin)
+// Get all overtime records for Admin (sorted in-memory)
 export async function getAllOvertimeRecords(): Promise<OvertimeRecord[]> {
   try {
-    const q = query(
-      collection(db, "overtimeRecords"),
-      orderBy("date", "desc")
-    );
-    const snap = await getDocs(q);
-    return snap.docs.map(doc => ({
+    const snap = await getDocs(collection(db, "overtimeRecords"));
+    const records = snap.docs.map(doc => ({
       id: doc.id,
       ...doc.data()
     })) as OvertimeRecord[];
+    
+    return records.sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (b.createdAt || "").localeCompare(a.createdAt || "");
+    });
   } catch (error) {
     console.error("Error fetching all records:", error);
-    // In memory fallback sorting if index is missing
-    try {
-      const fallbackSnap = await getDocs(collection(db, "overtimeRecords"));
-      const records = fallbackSnap.docs.map(doc => ({
-        id: doc.id,
-        ...doc.data()
-      })) as OvertimeRecord[];
-      return records.sort((a, b) => b.date.localeCompare(a.date));
-    } catch (fallbackError) {
-      console.error("Fallback fetching all records failed:", fallbackError);
-      throw error;
-    }
+    throw error;
   }
 }
 

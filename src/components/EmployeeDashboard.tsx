@@ -7,6 +7,14 @@ import {
   deleteOvertimeRecord 
 } from "../lib/db";
 import { 
+  getPayrollPeriod, 
+  getCurrentPayrollYearMonth, 
+  getSelectablePayrollMonths, 
+  isDateInPayrollPeriod,
+  getPreviousPayrollMonth,
+  getNextPayrollMonth
+} from "../lib/periodUtils";
+import { 
   FileText, 
   Clock, 
   TrendingUp, 
@@ -16,7 +24,11 @@ import {
   X, 
   AlertCircle, 
   CheckCircle2,
-  Briefcase
+  Briefcase,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
+  Filter
 } from "lucide-react";
 
 interface EmployeeDashboardProps {
@@ -30,6 +42,11 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
   const [submitting, setSubmitting] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
+  // Payroll Period Selection State (Default: current payroll month, e.g. "2026-09" for 8/16~9/15)
+  const currentPayrollYM = getCurrentPayrollYearMonth();
+  const [selectedPayrollYM, setSelectedPayrollYM] = useState<string>(currentPayrollYM);
+  const [tableFilterMode, setTableFilterMode] = useState<"period" | "all">("period");
+
   // Notifications
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -37,13 +54,10 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
   // Form Field States
   const [date, setDate] = useState(() => {
     const today = new Date();
-    // YYYY-MM-DD format in local timezone
-    const offset = today.getTimezoneOffset();
-    const localToday = new Date(today.getTime() - (offset * 60 * 1050)); // adjustments
     try {
       return today.toISOString().split("T")[0];
     } catch {
-      return "2026-06-22";
+      return "2026-08-31";
     }
   });
   const [projectCode, setProjectCode] = useState("");
@@ -226,19 +240,20 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
     }
   };
 
-  // Calculate dynamic stats for this month
-  const currentYearMonthString = new Date().toISOString().substring(0, 7); // "2026-06"
+  // Calculate dynamic stats for the SELECTED payroll period (전달 16일 ~ 이번달 15일)
+  const currentPeriod = getPayrollPeriod(selectedPayrollYM);
+  const selectableMonths = getSelectablePayrollMonths(currentPayrollYM, 6, 3);
   
-  // Filter records belonging to the current month for stats calculation
-  const thisMonthRecords = records.filter(r => r.date.startsWith(currentYearMonthString));
+  // Filter records belonging to the selected payroll period
+  const selectedPeriodRecords = records.filter(r => isDateInPayrollPeriod(r.date, selectedPayrollYM));
   
-  // Stats
-  const thisMonthTotalHours = thisMonthRecords.reduce((sum, r) => sum + (r.actualOvertimeHours !== undefined ? r.actualOvertimeHours : r.overtimeHours), 0);
-  const thisMonthRecordCount = thisMonthRecords.length;
+  // Stats for the selected period
+  const periodTotalHours = selectedPeriodRecords.reduce((sum, r) => sum + (r.actualOvertimeHours !== undefined ? r.actualOvertimeHours : r.overtimeHours), 0);
+  const periodRecordCount = selectedPeriodRecords.length;
 
-  // Project-wise grouping
+  // Project-wise grouping for the selected period
   const projectStatsMap: { [key: string]: { code: string; name: string; hours: number } } = {};
-  thisMonthRecords.forEach(r => {
+  selectedPeriodRecords.forEach(r => {
     const key = r.projectCode;
     if (!projectStatsMap[key]) {
       projectStatsMap[key] = {
@@ -251,29 +266,102 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
   });
   const projectStatsList = Object.values(projectStatsMap).sort((a, b) => b.hours - a.hours);
 
+  // Table records depending on filter mode
+  const displayedRecords = tableFilterMode === "period" ? selectedPeriodRecords : records;
+
   return (
-    <div className="space-y-8" id="employee_dashboard">
+    <div className="space-y-6" id="employee_dashboard">
+
+      {/* Payroll Period Selection Control Bar */}
+      <section className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+        <div className="flex items-center space-x-3">
+          <div className="bg-blue-50 text-blue-600 p-2.5 rounded-lg border border-blue-100 shrink-0">
+            <Calendar className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="flex items-center space-x-2 flex-wrap">
+              <span className="text-sm font-bold text-slate-900">{currentPeriod.displayTitle}</span>
+              <span className="text-xs px-2 py-0.5 rounded-full font-mono font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                {currentPeriod.periodRangeText}
+              </span>
+              {selectedPayrollYM === currentPayrollYM && (
+                <span className="text-3xs px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold">
+                  현재 정산월
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-slate-500 mt-0.5">
+              급여 반영 기준: <strong className="text-slate-700 font-medium">전달 16일 ~ 이번달 15일</strong> 실시간 합산
+            </p>
+          </div>
+        </div>
+
+        {/* Period Navigation & Selector */}
+        <div className="flex items-center space-x-2 w-full md:w-auto justify-between md:justify-end">
+          <button
+            onClick={() => setSelectedPayrollYM(getPreviousPayrollMonth(selectedPayrollYM))}
+            className="p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            title="이전 정산월"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+
+          <select
+            value={selectedPayrollYM}
+            onChange={(e) => setSelectedPayrollYM(e.target.value)}
+            className="px-3 py-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white hover:border-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+            style={{ minHeight: "38px" }}
+          >
+            {selectableMonths.map((p) => (
+              <option key={p.yearMonth} value={p.yearMonth}>
+                {p.yearMonth} ({p.shortRangeText}) - {p.month}월 급여분 {p.yearMonth === currentPayrollYM ? "★현재" : ""}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setSelectedPayrollYM(getNextPayrollMonth(selectedPayrollYM))}
+            className="p-2 text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors cursor-pointer"
+            title="다음 정산월"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+
+          {selectedPayrollYM !== currentPayrollYM && (
+            <button
+              onClick={() => setSelectedPayrollYM(currentPayrollYM)}
+              className="px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              이번 정산월로
+            </button>
+          )}
+        </div>
+      </section>
       
       {/* 3-Card Summary Panels Grid */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-6 shrink-0">
         {/* Total Hours Card */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
-          <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">이번 달 실제 야근 합계</p>
+          <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">
+            {currentPeriod.month}월 급여분 실제 야근 합계
+          </p>
           <div className="flex items-end gap-1.5">
-            <span className="text-3xl font-bold text-blue-600">{Math.round(thisMonthTotalHours).toLocaleString()}</span>
+            <span className="text-3xl font-bold text-blue-600">{Math.round(periodTotalHours).toLocaleString()}</span>
             <span className="text-sm font-medium text-slate-500 mb-1">시간</span>
           </div>
-          <div className="mt-2 text-xs text-slate-400 font-medium font-mono">📅 {currentYearMonthString} 내 실시간 집계</div>
+          <div className="mt-2 text-xs text-slate-500 font-medium font-mono">
+            📅 {currentPeriod.shortRangeText} 집계 ({currentPeriod.month}월 급여 반영)
+          </div>
         </div>
 
         {/* Total Count Card */}
         <div className="bg-white p-5 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
-          <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">입력 전표 건수</p>
+          <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">선택 기간 입력 전표</p>
           <div className="flex items-end gap-1.5">
-            <span className="text-3xl font-bold text-slate-900">{thisMonthRecordCount}</span>
+            <span className="text-3xl font-bold text-slate-900">{periodRecordCount}</span>
             <span className="text-sm font-medium text-slate-500 mb-1">건</span>
           </div>
-          <div className="mt-2 text-xs text-slate-400 font-medium">기록 유효 처리 건수</div>
+          <div className="mt-2 text-xs text-slate-400 font-medium">정산 기간 내 유효 등록 건수</div>
         </div>
 
         {/* Projects Hours Card */}
@@ -469,15 +557,14 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
           <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
             <h3 className="text-sm font-bold text-slate-900 flex items-center space-x-2 border-b border-slate-100 pb-3">
               <Briefcase className="h-4 w-4 text-slate-500" />
-              <span>이번 달 사업별 야근 점유도 ({currentYearMonthString})</span>
+              <span>{currentPeriod.month}월 급여분 사업별 점유도 ({currentPeriod.shortRangeText})</span>
             </h3>
             {projectStatsList.length === 0 ? (
-              <p className="text-center py-6 text-xs text-slate-400">이번 달 가동된 사업별 야근내역이 없습니다.</p>
+              <p className="text-center py-6 text-xs text-slate-400">선택 기간 내 등록된 사업별 야근내역이 없습니다.</p>
             ) : (
               <div className="space-y-3.5 mt-4">
-                {projectStatsList.map((p, idx) => {
+                {projectStatsList.map((p) => {
                   const maxHours = Math.max(...projectStatsList.map(item => item.hours));
-                  // calculate relative width percentage
                   const percentWidth = maxHours > 0 ? (p.hours / maxHours) * 100 : 0;
                   return (
                     <div className="space-y-1" key={p.code}>
@@ -505,12 +592,38 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
         {/* Right Side: List of User's Personal Records */}
         <div className="lg:col-span-2 space-y-6">
           <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden" id="inner_record_table">
-            <div className="bg-slate-50/50 border-b border-slate-150 px-6 py-4 flex items-center justify-between">
-              <h3 className="text-base font-bold text-slate-900 flex items-center space-x-2.5">
+            <div className="bg-slate-50/50 border-b border-slate-150 px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center space-x-2.5">
                 <span className="w-1.5 h-4.5 bg-blue-600 rounded-full inline-block"></span>
-                <span className="font-semibold tracking-tight">내 연장기록 목록</span>
-                <span className="text-xs bg-slate-100 border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full font-bold ml-2">총 {records.length}건</span>
-              </h3>
+                <h3 className="text-base font-bold text-slate-900 tracking-tight">내 연장기록 목록</h3>
+                <span className="text-xs bg-slate-100 border border-slate-200 text-slate-600 px-2 py-0.5 rounded-full font-bold">
+                  {displayedRecords.length}건
+                </span>
+              </div>
+
+              {/* Table Filter Tabs */}
+              <div className="flex items-center bg-slate-200/70 p-0.5 rounded-lg text-xs font-semibold">
+                <button
+                  onClick={() => setTableFilterMode("period")}
+                  className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                    tableFilterMode === "period"
+                      ? "bg-white text-blue-700 shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {currentPeriod.month}월 급여기간만 ({currentPeriod.shortRangeText})
+                </button>
+                <button
+                  onClick={() => setTableFilterMode("all")}
+                  className={`px-3 py-1 rounded-md transition-all cursor-pointer ${
+                    tableFilterMode === "all"
+                      ? "bg-white text-blue-700 shadow-xs font-bold"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  전체 내역 ({records.length}건)
+                </button>
+              </div>
             </div>
 
             {loading ? (
@@ -518,11 +631,22 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
                 <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-slate-500 mb-3"></div>
                 <p className="text-sm text-slate-500">야근 내역 수집 중...</p>
               </div>
-            ) : records.length === 0 ? (
+            ) : displayedRecords.length === 0 ? (
               <div className="py-20 text-center space-y-2">
                 <FileText className="h-10 w-10 text-slate-300 mx-auto" />
-                <p className="text-sm text-slate-500 font-medium">등록된 야근 기록이 없습니다.</p>
-                <p className="text-xs text-slate-400">좌측의 입력 폼을 통해 야근기록을 작성하세요.</p>
+                <p className="text-sm text-slate-500 font-medium">
+                  {tableFilterMode === "period" 
+                    ? `선택한 급여기간(${currentPeriod.periodRangeText})에 등록된 야근 기록이 없습니다.`
+                    : "등록된 야근 기록이 없습니다."}
+                </p>
+                {tableFilterMode === "period" && records.length > 0 && (
+                  <button 
+                    onClick={() => setTableFilterMode("all")}
+                    className="text-xs text-blue-600 hover:underline font-semibold"
+                  >
+                    전체 내역 보기 ({records.length}건)
+                  </button>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -538,9 +662,10 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-150 text-sm text-slate-700">
-                    {records.map((r) => {
+                    {displayedRecords.map((r) => {
                       const isDeletingThis = deletingId === r.id;
                       const hasDifferentActual = r.actualOvertimeHours !== undefined && r.actualOvertimeHours !== r.overtimeHours;
+                      const inCurrentSelectedPeriod = isDateInPayrollPeriod(r.date, selectedPayrollYM);
                       return (
                         <tr 
                           key={r.id} 
@@ -550,7 +675,14 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
                         >
                           {/* Date */}
                           <td className="px-6 py-4 whitespace-nowrap font-semibold text-slate-900 font-mono">
-                            {r.date}
+                            <div className="flex items-center space-x-1.5">
+                              <span>{r.date}</span>
+                              {tableFilterMode === "all" && inCurrentSelectedPeriod && (
+                                <span className="text-[9px] px-1.5 py-0.2 rounded bg-blue-100 text-blue-700 font-sans font-bold">
+                                  {currentPeriod.month}월분
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           {/* Project Code & Name */}
@@ -617,7 +749,7 @@ export default function EmployeeDashboard({ profile }: EmployeeDashboardProps) {
                                   <Edit3 className="h-3.5 w-3.5" />
                                   <span className="text-xs hidden sm:inline font-semibold">수정</span>
                                 </button>
-                                <button
+                                  <button
                                   onClick={() => handleDeleteTrigger(r.id!)}
                                   className="p-1 px-2.5 text-slate-600 hover:text-red-650 hover:bg-red-50 border border-slate-200 rounded-md transition-all flex items-center space-x-1 cursor-pointer"
                                   title="영구 삭제"
